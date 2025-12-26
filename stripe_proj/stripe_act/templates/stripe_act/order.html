@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Заказ #{{ order.id }} - Stripe Payment</title>
+    <script src="https://js.stripe.com/v3/"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .order-card {
+            background: white;
+            border-radius: 8px;
+            padding: 30px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            margin-top: 0;
+        }
+        .order-info {
+            margin: 20px 0;
+        }
+        .items-list {
+            margin: 20px 0;
+        }
+        .item {
+            padding: 15px;
+            border-bottom: 1px solid #eee;
+        }
+        .item:last-child {
+            border-bottom: none;
+        }
+        .item-name {
+            font-weight: bold;
+            color: #333;
+        }
+        .item-price {
+            color: #635bff;
+            font-weight: bold;
+            float: right;
+        }
+        .price-summary {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 2px solid #eee;
+        }
+        .price-row {
+            display: flex;
+            justify-content: space-between;
+            margin: 10px 0;
+            padding: 5px 0;
+        }
+        .price-label {
+            color: #666;
+        }
+        .price-value {
+            font-weight: bold;
+            color: #333;
+        }
+        .total {
+            font-size: 24px;
+            color: #635bff;
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 2px solid #635bff;
+        }
+        .buy-button {
+            background-color: #635bff;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            width: 100%;
+            margin-top: 20px;
+            transition: background-color 0.3s;
+        }
+        .buy-button:hover {
+            background-color: #5a52e5;
+        }
+        .buy-button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .error {
+            color: #d32f2f;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="order-card">
+        <h1>Заказ #{{ order.id }}</h1>
+        
+        <div class="order-info">
+            <p><strong>Дата создания:</strong> {{ order.created_at|date:"d.m.Y H:i" }}</p>
+            {% if order.discount %}
+            <p><strong>Скидка:</strong> {{ order.discount.name }} ({{ order.discount.percent_off }}%)</p>
+            {% endif %}
+            {% if order.tax %}
+            <p><strong>Налог:</strong> {{ order.tax.name }} ({{ order.tax.percentage }}%){% if order.tax.inclusive %} - включен в цену{% endif %}</p>
+            {% endif %}
+        </div>
+        
+        <div class="items-list">
+            <h2>Товары в заказе:</h2>
+            {% for item in items %}
+            <div class="item">
+                <span class="item-name">{{ item.name }}</span>
+                <span class="item-price">{{ item.price }} ₽</span>
+                <div style="clear: both; margin-top: 5px; color: #666; font-size: 14px;">
+                    {{ item.description }}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        
+        <div class="price-summary">
+            <div class="price-row">
+                <span class="price-label">Сумма товаров:</span>
+                <span class="price-value">{{ total_price }} ₽</span>
+            </div>
+            {% if order.discount %}
+            <div class="price-row">
+                <span class="price-label">Скидка ({{ order.discount.percent_off }}%):</span>
+                <span class="price-value" style="color: #4caf50;">-{{ discount_amount|floatformat:2 }} ₽</span>
+            </div>
+            <div class="price-row">
+                <span class="price-label">С учетом скидки:</span>
+                <span class="price-value">{{ total_with_discount|floatformat:2 }} ₽</span>
+            </div>
+            {% endif %}
+            {% if order.tax %}
+            <div class="price-row">
+                <span class="price-label">Налог ({{ order.tax.percentage }}%):</span>
+                <span class="price-value">+{{ tax_amount|floatformat:2 }} ₽</span>
+            </div>
+            {% endif %}
+            <div class="price-row total">
+                <span>Итого:</span>
+                <span>{{ total_with_tax }} ₽</span>
+            </div>
+        </div>
+        
+        <button id="buy-button" class="buy-button" onclick="buyOrder()">Оплатить заказ</button>
+        <div id="error-message" class="error"></div>
+    </div>
+
+    <script>
+        const stripe = Stripe('{{ stripe_publishable_key }}');
+        const orderId = {{ order.id }};
+
+        async function buyOrder() {
+            const buyButton = document.getElementById('buy-button');
+            const errorMessage = document.getElementById('error-message');
+            
+            buyButton.disabled = true;
+            buyButton.textContent = 'Обработка...';
+            errorMessage.textContent = '';
+
+            try {
+                const response = await fetch(`/api/order/${orderId}/buy/`);
+                
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.error || 'Не удалось создать сессию оплаты');
+                }
+
+                const data = await response.json();
+                const sessionId = data.session_id;
+
+                const result = await stripe.redirectToCheckout({
+                    sessionId: sessionId
+                });
+
+                if (result.error) {
+                    throw new Error(result.error.message);
+                }
+            } catch (error) {
+                errorMessage.textContent = 'Ошибка: ' + error.message;
+                buyButton.disabled = false;
+                buyButton.textContent = 'Оплатить заказ';
+            }
+        }
+    </script>
+</body>
+</html>
+
